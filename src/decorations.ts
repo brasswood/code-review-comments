@@ -91,27 +91,46 @@ function commentFileName(comment: Comment): string | undefined {
     );
 }
 
-function commentsForDocument(
+async function commentsForDocument(
     document: vscode.TextDocument,
     commentManager: CommentManager
-): Comment[] {
+): Promise<CommentDecoration[]> {
     const fileName = documentFileName(document);
-    if (!fileName) {
+    const diff = diffContextForDocument(document);
+    const rightHash = diff && revisionFromUri(diff.modified);
+    if (!fileName || !diff || !rightHash || diff.modified.scheme === 'file') {
         return [];
     }
 
-    return commentManager.getComments().filter(comment =>
+    const comments = commentManager.getComments().filter(comment =>
         !comment.completed &&
-        documentContainsComment(document, comment) &&
         commentFileName(comment) === path.resolve(fileName)
     );
+    const results = await Promise.all(comments.map(async comment => {
+        try {
+            const history = await commentManager.getLineHistory(comment, rightHash);
+            if (history?.status === 'unchanged' && diff.side === 'modified') {
+                return { comment, lineNumber: history.lineNumber, caution: false };
+            }
+            if (history?.status === 'changed' && history.changedAt === rightHash && diff.side === 'original') {
+                const leftHash = revisionFromUri(diff.original);
+                const leftHistory = leftHash ? await commentManager.getLineHistory(comment, leftHash) : undefined;
+                if (leftHistory?.status === 'unchanged') {
+                    return { comment, lineNumber: leftHistory.lineNumber, caution: true, cautionHash: history.changedAt };
+                }
+            }
+        } catch (error) {
+            console.error(`Unable to trace comment ${comment.id} through Git history:`, error);
+        }
+        return undefined;
+    }));
+    return results.filter((result): result is CommentDecoration => result !== undefined);
 }
 
 /**
  * Adds persisted review comments as native VS Code comment threads.
  *
- * Git-backed commit diffs are identified by their revision, which keeps the
- * original side of a diff and working tree documents unannotated.
+ * Commit diff annotations follow unchanged lines and warn on changed lines.
  */
 export function setupDecorations(
     context: vscode.ExtensionContext,
