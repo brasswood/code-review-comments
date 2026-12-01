@@ -246,6 +246,7 @@ export function setupDecorations(
 
     return {
         updateDecorations,
+        pruneHiddenDocuments,
         commentForThread: (thread: vscode.CommentThread): Comment | undefined =>
             commentByThread.get(thread)
     };

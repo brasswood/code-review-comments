@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { CommentManager } from './CommentManager';
-import { Comment } from './Comment';
+import { Comment, CommentTreeEntry } from './Comment';
 import { CommentProvider } from './CommentProvider';
 import { DiffContentProvider } from './DiffContentProvider';
 import { v4 as uuidv4 } from 'uuid';
@@ -14,12 +14,13 @@ export function activate(context: vscode.ExtensionContext) {
     const commentManager = new CommentManager();
     const commentProvider = new CommentProvider(
         commentManager.getComments(),
-        commentManager.getCommitSubject.bind(commentManager)
+        commentManager.getCommitSubject.bind(commentManager),
+        commentManager.getLineHistory.bind(commentManager)
     );
 
     vscode.window.registerTreeDataProvider('code-review-comments-view', commentProvider);
 
-    const { updateDecorations, commentForThread } = setupDecorations(context, commentManager);
+    const { updateDecorations, pruneHiddenDocuments, commentForThread } = setupDecorations(context, commentManager);
 
     const commentForCommandTarget = (target: unknown): Comment | undefined => {
         if (typeof target !== 'object' || target === null) {
@@ -28,7 +29,7 @@ export function activate(context: vscode.ExtensionContext) {
 
         const comment = target as Partial<Comment>;
         if (typeof comment.id === 'string' && typeof comment.content === 'string') {
-            return comment as Comment;
+            return commentManager.getComments().find(saved => saved.id === comment.id) ?? comment as Comment;
         }
 
         const thread = 'thread' in target
@@ -39,8 +40,7 @@ export function activate(context: vscode.ExtensionContext) {
 
     const refreshView = (expandedCommentId?: string) => {
         commentProvider.refresh(commentManager.getComments());
-        const editor = vscode.window.activeTextEditor;
-        if (editor) {
+        for (const editor of vscode.window.visibleTextEditors) {
             updateDecorations(editor, expandedCommentId);
         }
     };
@@ -88,7 +88,7 @@ export function activate(context: vscode.ExtensionContext) {
             }
             commitHash = blameResult.commitHash;
             parentHash = blameResult.parentHash;
-            relativeFileName = vscode.workspace.asRelativePath(editor.document.fileName);
+            relativeFileName = path.relative(blameResult.repositoryRoot, editor.document.fileName);
             repositoryRoot = blameResult.repositoryRoot;
         } else {
             // Handle other schemes if necessary, or show an error
@@ -141,7 +141,11 @@ export function activate(context: vscode.ExtensionContext) {
         refreshView();
     }));
 
-    context.subscriptions.push(vscode.commands.registerCommand('code-review-comments.toggleCompleted', (comment: Comment) => {
+    context.subscriptions.push(vscode.commands.registerCommand('code-review-comments.toggleCompleted', (target: unknown) => {
+        const comment = commentForCommandTarget(target);
+        if (!comment) {
+            return;
+        }
         comment.completed = !comment.completed;
         commentManager.updateComment(comment);
         refreshView();
@@ -170,7 +174,9 @@ export function activate(context: vscode.ExtensionContext) {
         }
     }));
 
-    context.subscriptions.push(vscode.commands.registerCommand('code-review-comments.showDiff', async (comment: Comment) => {
+    context.subscriptions.push(vscode.commands.registerCommand('code-review-comments.showDiff', async (target: Comment | CommentTreeEntry) => {
+        const comment = target as Comment;
+        const entry = target as CommentTreeEntry;
         const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
         if (!workspaceFolder) {
             vscode.window.showErrorMessage('No workspace folder open.');
@@ -188,17 +194,20 @@ export function activate(context: vscode.ExtensionContext) {
             path: fileUri.path,
             query: JSON.stringify({ path: absoluteFileName, ref })
         });
-        const originalUri = gitUriForRevision(comment.parentHash);
-        const modifiedUri = gitUriForRevision(comment.hash);
+        const parentHash = entry?.diffParentHash ?? comment.parentHash;
+        const hash = entry?.diffHash ?? comment.hash;
+        const lineNumber = entry?.lineNumber ?? comment.lineNumber;
+        const originalUri = gitUriForRevision(parentHash);
+        const modifiedUri = gitUriForRevision(hash);
 
-        const shortParent = comment.parentHash && comment.parentHash.length >= 7 ? comment.parentHash.substring(0, 7) : (comment.parentHash || 'n/a');
-        const shortHash = comment.hash && comment.hash.length >= 7 ? comment.hash.substring(0, 7) : (comment.hash || 'n/a');
+        const shortParent = parentHash && parentHash.length >= 7 ? parentHash.substring(0, 7) : (parentHash || 'n/a');
+        const shortHash = hash && hash.length >= 7 ? hash.substring(0, 7) : (hash || 'n/a');
         const title = `Diff: ${relativeFilePathForTitle} (${shortParent}..${shortHash})`;
 
         // Add selection to jump to the line in the modified (right) file of the diff view
         const options: vscode.TextDocumentShowOptions = {
             preview: true,
-            selection: new vscode.Range(comment.lineNumber - 1, 0, comment.lineNumber - 1, 0)
+            selection: new vscode.Range(lineNumber - 1, 0, lineNumber - 1, 0)
         };
 
         await vscode.commands.executeCommand('vscode.diff', originalUri, modifiedUri, title, options);
@@ -209,9 +218,7 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Setup decorations
     // Initial decoration update for all visible editors
-    if (vscode.window.activeTextEditor) {
-        updateDecorations(vscode.window.activeTextEditor);
-    }
+    vscode.window.visibleTextEditors.forEach(editor => updateDecorations(editor));
 
     // Update decorations when the active editor changes
     context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(editor => {
@@ -230,10 +237,8 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Update decorations when visible text editors change (e.g., opening/closing diff views)
     context.subscriptions.push(vscode.window.onDidChangeVisibleTextEditors(editors => {
-        const editor = vscode.window.activeTextEditor;
-        if (editor && editors.some(visibleEditor => visibleEditor.document === editor.document)) {
-            updateDecorations(editor);
-        }
+        pruneHiddenDocuments();
+        editors.forEach(editor => updateDecorations(editor));
     }));
 }
 
