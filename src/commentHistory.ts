@@ -1,3 +1,13 @@
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+
+const execFilePromise = promisify(execFile);
+
+export async function resolveCommitHash(repositoryRoot: string, revision: string): Promise<string> {
+    const { stdout } = await execFilePromise('git', ['rev-parse', '--verify', `${revision}^{commit}`], { cwd: repositoryRoot });
+    return stdout.trim();
+}
+
 export function mapLineAcrossDiff(diff: string, lineNumber: number): number | undefined {
     let offset = 0;
     const hunkPattern = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm;
