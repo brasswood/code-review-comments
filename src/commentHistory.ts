@@ -106,3 +106,14 @@ export function mapLineAcrossDiff(diff: string, lineNumber: number): number | un
     }
     return lineNumber + offset;
 }
+
+export async function getWorktreeLineNumber(
+    repositoryRoot: string,
+    fileName: string,
+    headLineNumber: number
+): Promise<number | undefined> {
+    const { stdout } = await execFilePromise('git', [
+        'diff', '--no-ext-diff', '--unified=0', 'HEAD', '--', fileName
+    ], { cwd: repositoryRoot });
+    return mapLineAcrossDiff(stdout, headLineNumber);
+}

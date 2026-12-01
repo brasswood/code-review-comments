@@ -5,7 +5,7 @@ import * as yaml from 'js-yaml';
 import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import { Comment } from './Comment';
-import { CommentLineTrace, resolveCommitHash, traceCommentLine } from './commentHistory';
+import { CommentLineTrace, getWorktreeLineNumber as traceWorktreeLineNumber, resolveCommitHash, traceCommentLine } from './commentHistory';
 
 const execPromise = promisify(exec);
 const execFilePromise = promisify(execFile);
@@ -81,6 +81,20 @@ export class CommentManager {
             return await history;
         } catch (error) {
             console.error(`Unable to trace comment ${comment.id} through Git history:`, error);
+            return undefined;
+        }
+    }
+
+    public async getWorktreeLineNumber(comment: Comment, headLineNumber: number): Promise<number | undefined> {
+        const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (!workspaceRoot) {
+            return undefined;
+        }
+        const repositoryRoot = path.resolve(workspaceRoot, comment.repositoryRoot);
+        try {
+            return await traceWorktreeLineNumber(repositoryRoot, comment.fileName, headLineNumber);
+        } catch (error) {
+            console.error(`Unable to map comment ${comment.id} into the worktree:`, error);
             return undefined;
         }
     }

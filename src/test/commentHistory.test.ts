@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
-import { mapLineAcrossDiff, traceCommentLine } from '../commentHistory';
+import { getWorktreeLineNumber, mapLineAcrossDiff, traceCommentLine } from '../commentHistory';
 
 suite('Comment line tracking', () => {
     test('moves a comment when lines are inserted before it', () => {
@@ -43,6 +43,11 @@ suite('Comment line tracking', () => {
             assert.deepStrictEqual(await traceCommentLine(repositoryRoot, 'file.ts', origin, later, 2), {
                 status: 'changed', changedAt: changed, parentHash: shifted, previousLineNumber: 3
             });
+
+            fs.writeFileSync(path.join(repositoryRoot, 'file.ts'), 'new\nadded\nfirst\ncommented\nlast\n');
+            assert.strictEqual(await getWorktreeLineNumber(repositoryRoot, 'file.ts', 3), 4);
+            fs.writeFileSync(path.join(repositoryRoot, 'file.ts'), 'new\nadded\nfirst\nchanged\nlast\n');
+            assert.strictEqual(await getWorktreeLineNumber(repositoryRoot, 'file.ts', 3), undefined);
         } finally {
             if (process.platform === 'win32') {
                 execFileSync('cmd.exe', ['/d', '/c', 'rmdir', '/s', '/q', repositoryRoot]);
