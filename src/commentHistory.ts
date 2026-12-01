@@ -8,6 +8,21 @@ export async function resolveCommitHash(repositoryRoot: string, revision: string
     return stdout.trim();
 }
 
+export async function isCommitAncestor(repositoryRoot: string, ancestor: string, descendant: string): Promise<boolean> {
+    if (ancestor === descendant) {
+        return true;
+    }
+    try {
+        await execFilePromise('git', ['merge-base', '--is-ancestor', ancestor, descendant], { cwd: repositoryRoot });
+        return true;
+    } catch (error) {
+        if ((error as { code?: number }).code === 1) {
+            return false;
+        }
+        throw error;
+    }
+}
+
 export function mapLineAcrossDiff(diff: string, lineNumber: number): number | undefined {
     let offset = 0;
     const hunkPattern = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm;
