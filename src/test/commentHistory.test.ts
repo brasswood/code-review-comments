@@ -43,7 +43,7 @@ suite('Comment line tracking', () => {
                 status: 'changed', changedAt: changed, parentHash: shifted, previousLineNumber: 3
             });
         } finally {
-            fs.rmSync(repositoryRoot, { recursive: true, force: true });
+            fs.rmSync(repositoryRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
     });
 });
