@@ -146,34 +146,55 @@ export function setupDecorations(
         overviewRulerColor: new vscode.ThemeColor('editorInfo.foreground'),
         overviewRulerLane: vscode.OverviewRulerLane.Right
     });
+    const warningMarker = vscode.window.createTextEditorDecorationType({
+        gutterIconPath: context.asAbsolutePath('resources/warning-marker.svg'),
+        gutterIconSize: 'cover',
+        overviewRulerColor: new vscode.ThemeColor('editorWarning.foreground'),
+        overviewRulerLane: vscode.OverviewRulerLane.Right
+    });
     const threadsByDocument = new Map<string, vscode.CommentThread[]>();
     const commentByThread = new Map<vscode.CommentThread, Comment>();
     const commentStateByDocument = new Map<string, string>();
+    const updateVersionByDocument = new Map<string, number>();
 
     context.subscriptions.push(controller);
     context.subscriptions.push(commentMarker);
+    context.subscriptions.push(warningMarker);
 
-    const updateDecorations = (
-        editor: vscode.TextEditor,
-        expandedCommentId?: string
-    ) => {
-        const documentKey = editor.document.uri.toString();
+    const pruneHiddenDocuments = () => {
+        const visibleDocuments = new Set(vscode.window.visibleTextEditors.map(editor => editor.document.uri.toString()));
         for (const [key, threads] of threadsByDocument) {
-            if (key !== documentKey) {
+            if (!visibleDocuments.has(key)) {
                 threads.forEach(thread => {
                     commentByThread.delete(thread);
                     thread.dispose();
                 });
                 threadsByDocument.delete(key);
                 commentStateByDocument.delete(key);
+                updateVersionByDocument.delete(key);
             }
         }
+    };
 
-        const comments = commentsForDocument(editor.document, commentManager);
-        const commentState = JSON.stringify(comments.map(comment => ({
+    const updateDecorations = async (
+        editor: vscode.TextEditor,
+        expandedCommentId?: string
+    ) => {
+        const documentKey = editor.document.uri.toString();
+        pruneHiddenDocuments();
+        const updateVersion = (updateVersionByDocument.get(documentKey) ?? 0) + 1;
+        updateVersionByDocument.set(documentKey, updateVersion);
+        const comments = await commentsForDocument(editor.document, commentManager);
+        if (updateVersionByDocument.get(documentKey) !== updateVersion ||
+            !vscode.window.visibleTextEditors.some(visible => visible.document.uri.toString() === documentKey)) {
+            return;
+        }
+        const commentState = JSON.stringify(comments.map(({ comment, lineNumber, caution, cautionHash }) => ({
             id: comment.id,
             content: comment.content,
-            lineNumber: comment.lineNumber
+            lineNumber,
+            caution,
+            cautionHash
         })));
 
         if (commentStateByDocument.get(documentKey) === commentState) {
