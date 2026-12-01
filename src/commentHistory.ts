@@ -3,6 +3,10 @@ import { promisify } from 'util';
 
 const execFilePromise = promisify(execFile);
 
+export type CommentLineTrace =
+    | { status: 'unchanged'; lineNumber: number }
+    | { status: 'changed'; changedAt: string; parentHash: string; previousLineNumber: number };
+
 export async function resolveCommitHash(repositoryRoot: string, revision: string): Promise<string> {
     const { stdout } = await execFilePromise('git', ['rev-parse', '--verify', `${revision}^{commit}`], { cwd: repositoryRoot });
     return stdout.trim();
@@ -49,6 +53,34 @@ export async function getCommitPath(repositoryRoot: string, fromRevision: string
         current = parent;
     }
     return path.reverse();
+}
+
+export async function traceCommentLine(
+    repositoryRoot: string,
+    fileName: string,
+    originHash: string,
+    targetHash: string,
+    originLineNumber: number
+): Promise<CommentLineTrace | undefined> {
+    const commits = await getCommitPath(repositoryRoot, originHash, targetHash);
+    if (!commits) {
+        return undefined;
+    }
+
+    let lineNumber = originLineNumber;
+    for (let index = 1; index < commits.length; index++) {
+        const parentHash = commits[index - 1];
+        const commitHash = commits[index];
+        const { stdout } = await execFilePromise('git', [
+            'diff', '--no-ext-diff', '--unified=0', parentHash, commitHash, '--', fileName
+        ], { cwd: repositoryRoot });
+        const nextLine = mapLineAcrossDiff(stdout, lineNumber);
+        if (nextLine === undefined) {
+            return { status: 'changed', changedAt: commitHash, parentHash, previousLineNumber: lineNumber };
+        }
+        lineNumber = nextLine;
+    }
+    return { status: 'unchanged', lineNumber };
 }
 
 export function mapLineAcrossDiff(diff: string, lineNumber: number): number | undefined {
