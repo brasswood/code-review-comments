@@ -211,14 +211,14 @@ export function setupDecorations(
         });
 
         const markers: vscode.DecorationOptions[] = [];
-        const threads = comments.map(comment => {
-            const line = Math.min(Math.max(comment.lineNumber - 1, 0), editor.document.lineCount - 1);
+        const warnings: vscode.DecorationOptions[] = [];
+        const threads = comments.map(({ comment, lineNumber, caution, cautionHash }) => {
+            const line = Math.min(Math.max(lineNumber - 1, 0), editor.document.lineCount - 1);
             const range = new vscode.Range(line, 0, line, 0);
-            const body = new vscode.MarkdownString(comment.content);
-            markers.push({
-                range,
-                hoverMessage: new vscode.MarkdownString('Review comment')
-            });
+            const body = caution
+                ? new vscode.MarkdownString(`⚠️ This line changes in ${(cautionHash ?? comment.hash).substring(0, 7)}\n\n${comment.content}`)
+                : new vscode.MarkdownString(comment.content);
+            (caution ? warnings : markers).push({ range, hoverMessage: body });
             const thread = controller.createCommentThread(editor.document.uri, range, [
                 {
                     author: commentAuthor,
@@ -235,6 +235,7 @@ export function setupDecorations(
             return thread;
         });
         editor.setDecorations(commentMarker, markers);
+        editor.setDecorations(warningMarker, warnings);
 
         if (threads.length === 0) {
             threadsByDocument.delete(documentKey);
