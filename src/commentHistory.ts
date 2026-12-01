@@ -8,7 +8,7 @@ export type CommentLineTrace =
     | { status: 'changed'; changedAt: string; parentHash: string; previousLineNumber: number };
 
 export async function resolveCommitHash(repositoryRoot: string, revision: string): Promise<string> {
-    const { stdout } = await execFilePromise('git', ['rev-parse', '--verify', `${revision}^{commit}`], { cwd: repositoryRoot });
+    const { stdout } = await execFilePromise('git', ['rev-parse', '--verify', '--end-of-options', `${revision}^{commit}`], { cwd: repositoryRoot });
     return stdout.trim();
 }
 

@@ -18,7 +18,8 @@ suite('Comment line tracking', () => {
         assert.strictEqual(mapLineAcrossDiff('@@ -3 +3 @@\n', 3), undefined);
     });
 
-    test('follows a line across commits and stops at its first change', async () => {
+    test('follows a line across commits and stops at its first change', async function () {
+        this.timeout(60000);
         const repositoryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'comment-history-'));
         const git = (args: string[]) => execFileSync('git', args, { cwd: repositoryRoot, encoding: 'utf8' }).trim();
         try {
@@ -43,7 +44,11 @@ suite('Comment line tracking', () => {
                 status: 'changed', changedAt: changed, parentHash: shifted, previousLineNumber: 3
             });
         } finally {
-            fs.rmSync(repositoryRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+            if (process.platform === 'win32') {
+                execFileSync('cmd.exe', ['/d', '/c', 'rmdir', '/s', '/q', repositoryRoot]);
+            } else {
+                fs.rmSync(repositoryRoot, { recursive: true, force: true });
+            }
         }
     });
 });

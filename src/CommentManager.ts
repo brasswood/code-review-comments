@@ -5,7 +5,7 @@ import * as yaml from 'js-yaml';
 import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import { Comment } from './Comment';
-import { CommentLineTrace, traceCommentLine } from './commentHistory';
+import { CommentLineTrace, resolveCommitHash, traceCommentLine } from './commentHistory';
 
 const execPromise = promisify(exec);
 const execFilePromise = promisify(execFile);
@@ -64,19 +64,25 @@ export class CommentManager {
         });
     }
 
-    public getLineHistory(comment: Comment, targetHash: string): Promise<CommentLineTrace | undefined> {
+    public async getLineHistory(comment: Comment, targetHash: string): Promise<CommentLineTrace | undefined> {
         const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         if (!workspaceRoot) {
-            return Promise.resolve(undefined);
+            return undefined;
         }
         const repositoryRoot = path.resolve(workspaceRoot, comment.repositoryRoot);
-        const key = `${repositoryRoot}\0${comment.fileName}\0${comment.hash}\0${targetHash}\0${comment.lineNumber}`;
-        let history = this.lineHistory.get(key);
-        if (!history) {
-            history = traceCommentLine(repositoryRoot, comment.fileName, comment.hash, targetHash, comment.lineNumber);
-            this.lineHistory.set(key, history);
+        try {
+            const resolvedTarget = await resolveCommitHash(repositoryRoot, targetHash);
+            const key = `${repositoryRoot}\0${comment.fileName}\0${comment.hash}\0${resolvedTarget}\0${comment.lineNumber}`;
+            let history = this.lineHistory.get(key);
+            if (!history) {
+                history = traceCommentLine(repositoryRoot, comment.fileName, comment.hash, resolvedTarget, comment.lineNumber);
+                this.lineHistory.set(key, history);
+            }
+            return await history;
+        } catch (error) {
+            console.error(`Unable to trace comment ${comment.id} through Git history:`, error);
+            return undefined;
         }
-        return history;
     }
 
     public async getCommitSubject(repositoryRoot: string, hash: string): Promise<string | undefined> {
