@@ -10,12 +10,10 @@ export interface Comment {
     completed: boolean;
 }
 
-export interface CommentTreeEntry {
-    comment: Comment;
-    lineNumber: number;
-    diffHash: string;
-    diffParentHash: string;
-    caution: boolean;
+export interface CommentTreeEntry extends Comment {
+    diffHash?: string;
+    diffParentHash?: string;
+    caution?: boolean;
 }
 
 export interface CommitGroup {

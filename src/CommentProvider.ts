@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
-import { Comment, CommitGroup } from './Comment';
+import { Comment, CommentTreeEntry, CommitGroup } from './Comment';
+import { CommentLineTrace } from './commentHistory';
 
-type CommentTreeItem = Comment | CommitGroup;
+type CommentTreeItem = CommentTreeEntry | CommitGroup;
 
 export class CommentProvider implements vscode.TreeDataProvider<CommentTreeItem> {
     private _onDidChangeTreeData = new vscode.EventEmitter<CommentTreeItem | undefined | null | void>();
@@ -10,7 +11,8 @@ export class CommentProvider implements vscode.TreeDataProvider<CommentTreeItem>
 
     constructor(
         private comments: Comment[],
-        private readonly getCommitSubject: (repositoryRoot: string, hash: string) => Promise<string | undefined>
+        private readonly getCommitSubject: (repositoryRoot: string, hash: string) => Promise<string | undefined>,
+        private readonly getLineHistory: (comment: Comment, targetHash: string) => Promise<CommentLineTrace | undefined>
     ) { }
 
     refresh(comments: Comment[]): void {
@@ -30,8 +32,8 @@ export class CommentProvider implements vscode.TreeDataProvider<CommentTreeItem>
         }
 
         const treeItem = new vscode.TreeItem(element.content, vscode.TreeItemCollapsibleState.None);
-        const shortParent = element.parentHash && element.parentHash.length >= 7 ? element.parentHash.substring(0, 7) : (element.parentHash || 'n/a');
-        const shortHash = element.hash && element.hash.length >= 7 ? element.hash.substring(0, 7) : (element.hash || 'n/a');
+        const shortParent = element.diffParentHash && element.diffParentHash.length >= 7 ? element.diffParentHash.substring(0, 7) : (element.diffParentHash || 'n/a');
+        const shortHash = element.diffHash && element.diffHash.length >= 7 ? element.diffHash.substring(0, 7) : (element.diffHash || 'n/a');
         treeItem.description = `${element.fileName}:${element.lineNumber} (${shortParent}<->${shortHash}) - ${new Date(element.createdAt).toLocaleString()}`;
         treeItem.command = {
             command: 'code-review-comments.showDiff',
@@ -39,7 +41,7 @@ export class CommentProvider implements vscode.TreeDataProvider<CommentTreeItem>
             arguments: [element]
         };
         treeItem.contextValue = 'comment';
-        treeItem.iconPath = new vscode.ThemeIcon(element.completed ? 'check' : 'comment');
+        treeItem.iconPath = new vscode.ThemeIcon(element.caution ? 'warning' : (element.completed ? 'check' : 'comment'));
         return treeItem;
     }
 
@@ -55,15 +57,35 @@ export class CommentProvider implements vscode.TreeDataProvider<CommentTreeItem>
 
     private async commitGroups(): Promise<CommitGroup[]> {
         const groups = new Map<string, CommitGroup>();
-        for (const comment of this.comments) {
-            const key = `${comment.repositoryRoot}\0${comment.hash}`;
-            const group = groups.get(key);
-            if (group) {
-                group.comments.push(comment);
-            } else {
-                groups.set(key, { hash: comment.hash, repositoryRoot: comment.repositoryRoot, comments: [comment] });
+        const addEntry = (repositoryRoot: string, hash: string, entry: CommentTreeEntry) => {
+            const key = `${repositoryRoot}\0${hash}`;
+            let group = groups.get(key);
+            if (!group) {
+                group = { hash, repositoryRoot, comments: [] };
+                groups.set(key, group);
             }
+            group.comments.push(entry);
+        };
+        for (const comment of this.comments) {
+            addEntry(comment.repositoryRoot, comment.hash, {
+                ...comment,
+                diffHash: comment.hash,
+                diffParentHash: comment.parentHash,
+                caution: false
+            });
         }
+        await Promise.all(this.comments.filter(comment => !comment.completed).map(async comment => {
+            const history = await this.getLineHistory(comment, 'HEAD');
+            if (history?.status === 'changed') {
+                addEntry(comment.repositoryRoot, history.changedAt, {
+                    ...comment,
+                    lineNumber: history.previousLineNumber,
+                    diffHash: history.changedAt,
+                    diffParentHash: history.parentHash,
+                    caution: true
+                });
+            }
+        }));
         return Promise.all([...groups.values()].map(async group => ({
             ...group,
             message: await this.commitSubject(group)
