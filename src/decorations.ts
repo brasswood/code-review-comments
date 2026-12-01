@@ -91,6 +91,25 @@ function commentFileName(comment: Comment): string | undefined {
     );
 }
 
+async function commentAtWorktreeLine(
+    comment: Comment,
+    commentManager: CommentManager,
+    headLineNumber: number
+): Promise<CommentDecoration | undefined> {
+    const lineNumber = await commentManager.getWorktreeLineNumber(comment, headLineNumber);
+    return lineNumber === undefined ? undefined : { comment, lineNumber, caution: false };
+}
+
+async function commentsAtHead(comments: Comment[], commentManager: CommentManager): Promise<CommentDecoration[]> {
+    const results = await Promise.all(comments.map(async (comment): Promise<CommentDecoration | undefined> => {
+        const history = await commentManager.getLineHistory(comment, 'HEAD');
+        return history?.status === 'unchanged'
+            ? commentAtWorktreeLine(comment, commentManager, history.lineNumber)
+            : undefined;
+    }));
+    return results.filter((result): result is CommentDecoration => result !== undefined);
+}
+
 async function commentsForDocument(
     document: vscode.TextDocument,
     commentManager: CommentManager
