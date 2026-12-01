@@ -30,21 +30,52 @@ function documentFileName(document: vscode.TextDocument): string | undefined {
     }
 }
 
-function documentContainsComment(document: vscode.TextDocument, comment: Comment): boolean {
-    if (document.uri.scheme === 'git-graph') {
-        return getGitGraphDocument(document.uri)?.commit === comment.hash;
-    }
+interface DiffContext {
+    original: vscode.Uri;
+    modified: vscode.Uri;
+    side: 'original' | 'modified';
+}
 
-    if (document.uri.scheme !== 'git') {
-        return false;
+interface CommentDecoration {
+    comment: Comment;
+    lineNumber: number;
+    caution: boolean;
+    cautionHash?: string;
+}
+
+function revisionFromUri(uri: vscode.Uri): string | undefined {
+    if (uri.scheme === 'git-graph') {
+        return getGitGraphDocument(uri)?.commit;
+    }
+    if (uri.scheme !== 'git') {
+        return undefined;
     }
 
     try {
-        const query = JSON.parse(document.uri.query) as { ref?: unknown };
-        return query.ref === ':' || query.ref === comment.hash;
+        const query = JSON.parse(uri.query) as { ref?: unknown };
+        return typeof query.ref === 'string' && query.ref !== ':' ? query.ref : undefined;
     } catch {
-        return false;
+        return undefined;
     }
+}
+
+function diffContextForDocument(document: vscode.TextDocument): DiffContext | undefined {
+    const documentUri = document.uri.toString();
+    for (const group of vscode.window.tabGroups.all) {
+        for (const tab of group.tabs) {
+            if (!(tab.input instanceof vscode.TabInputTextDiff)) {
+                continue;
+            }
+            const { original, modified } = tab.input;
+            if (original.toString() === documentUri) {
+                return { original, modified, side: 'original' };
+            }
+            if (modified.toString() === documentUri) {
+                return { original, modified, side: 'modified' };
+            }
+        }
+    }
+    return undefined;
 }
 
 function commentFileName(comment: Comment): string | undefined {
