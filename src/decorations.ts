@@ -41,6 +41,7 @@ interface CommentDecoration {
     lineNumber: number;
     caution: boolean;
     cautionHash?: string;
+    cautionLabel?: string;
 }
 
 function revisionFromUri(uri: vscode.Uri): string | undefined {
@@ -116,22 +117,49 @@ async function commentsForDocument(
 ): Promise<CommentDecoration[]> {
     const fileName = documentFileName(document);
     const diff = diffContextForDocument(document);
-    const rightHash = diff && revisionFromUri(diff.modified);
-    if (!fileName || !diff || !rightHash || diff.modified.scheme === 'file') {
+    if (!fileName) {
         return [];
     }
-
     const comments = commentManager.getComments().filter(comment =>
         !comment.completed &&
         commentFileName(comment) === path.resolve(fileName)
     );
-    const results = await Promise.all(comments.map(async comment => {
+
+    if (!diff) {
+        return document.uri.scheme === 'file' ? commentsAtHead(comments, commentManager) : [];
+    }
+
+    const worktreeDiff = diff.modified.scheme === 'file';
+    const rightHash = worktreeDiff ? 'HEAD' : revisionFromUri(diff.modified);
+    if (!rightHash) {
+        return [];
+    }
+    const results = await Promise.all(comments.map(async (comment): Promise<CommentDecoration | undefined> => {
         try {
             const history = await commentManager.getLineHistory(comment, rightHash);
-            if (history?.status === 'unchanged' && diff.side === 'modified') {
-                return { comment, lineNumber: history.lineNumber, caution: false };
+            if (history?.status === 'unchanged') {
+                if (diff.side === 'modified') {
+                    if (!worktreeDiff) {
+                        return { comment, lineNumber: history.lineNumber, caution: false };
+                    }
+                    return commentAtWorktreeLine(comment, commentManager, history.lineNumber);
+                }
+
+                if (worktreeDiff) {
+                    const worktreeComment = await commentAtWorktreeLine(comment, commentManager, history.lineNumber);
+                    const leftHash = revisionFromUri(diff.original);
+                    const leftHistory = leftHash ? await commentManager.getLineHistory(comment, leftHash) : undefined;
+                    if (!worktreeComment && leftHistory?.status === 'unchanged') {
+                        return {
+                            comment,
+                            lineNumber: leftHistory.lineNumber,
+                            caution: true,
+                            cautionLabel: 'the worktree'
+                        };
+                    }
+                }
             }
-            if (history?.status === 'changed' && history.changedAt === rightHash && diff.side === 'original') {
+            if (history?.status === 'changed' && !worktreeDiff && history.changedAt === rightHash && diff.side === 'original') {
                 const leftHash = revisionFromUri(diff.original);
                 const leftHistory = leftHash ? await commentManager.getLineHistory(comment, leftHash) : undefined;
                 if (leftHistory?.status === 'unchanged') {
@@ -208,12 +236,13 @@ export function setupDecorations(
             !vscode.window.visibleTextEditors.some(visible => visible.document.uri.toString() === documentKey)) {
             return;
         }
-        const commentState = JSON.stringify(comments.map(({ comment, lineNumber, caution, cautionHash }) => ({
+        const commentState = JSON.stringify(comments.map(({ comment, lineNumber, caution, cautionHash, cautionLabel }) => ({
             id: comment.id,
             content: comment.content,
             lineNumber,
             caution,
-            cautionHash
+            cautionHash,
+            cautionLabel
         })));
 
         if (commentStateByDocument.get(documentKey) === commentState) {
@@ -231,11 +260,11 @@ export function setupDecorations(
 
         const markers: vscode.DecorationOptions[] = [];
         const warnings: vscode.DecorationOptions[] = [];
-        const threads = comments.map(({ comment, lineNumber, caution, cautionHash }) => {
+        const threads = comments.map(({ comment, lineNumber, caution, cautionHash, cautionLabel }) => {
             const line = Math.min(Math.max(lineNumber - 1, 0), editor.document.lineCount - 1);
             const range = new vscode.Range(line, 0, line, 0);
             const body = caution
-                ? new vscode.MarkdownString(`⚠️ This line changes in ${(cautionHash ?? comment.hash).substring(0, 7)}\n\n${comment.content}`)
+                ? new vscode.MarkdownString(`⚠️ This line changes in ${cautionLabel ?? (cautionHash ?? comment.hash).substring(0, 7)}\n\n${comment.content}`)
                 : new vscode.MarkdownString(comment.content);
             (caution ? warnings : markers).push({ range, hoverMessage: body });
             const thread = controller.createCommentThread(editor.document.uri, range, [
