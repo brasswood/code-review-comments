@@ -23,6 +23,34 @@ export async function isCommitAncestor(repositoryRoot: string, ancestor: string,
     }
 }
 
+export async function getCommitPath(repositoryRoot: string, fromRevision: string, toRevision: string): Promise<string[] | undefined> {
+    const from = await resolveCommitHash(repositoryRoot, fromRevision);
+    const to = await resolveCommitHash(repositoryRoot, toRevision);
+    if (from === to) {
+        return [from];
+    }
+    if (!await isCommitAncestor(repositoryRoot, from, to)) {
+        return undefined;
+    }
+
+    const { stdout } = await execFilePromise('git', ['rev-list', '--parents', '--ancestry-path', `${from}..${to}`], { cwd: repositoryRoot });
+    const parents = new Map(stdout.trim().split('\n').filter(Boolean).map(line => {
+        const [commit, ...commitParents] = line.split(' ');
+        return [commit, commitParents];
+    }));
+    const path = [to];
+    let current = to;
+    while (current !== from) {
+        const parent = parents.get(current)?.find(candidate => candidate === from || parents.has(candidate));
+        if (!parent) {
+            return undefined;
+        }
+        path.push(parent);
+        current = parent;
+    }
+    return path.reverse();
+}
+
 export function mapLineAcrossDiff(diff: string, lineNumber: number): number | undefined {
     let offset = 0;
     const hunkPattern = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm;
