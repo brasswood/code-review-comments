@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
-import { getWorktreeLineNumber, mapLineAcrossDiff, traceCommentLine } from '../commentHistory';
+import { getWorktreeLineNumber, isCommitAncestor, mapLineAcrossDiff, traceCommentLine } from '../commentHistory';
 
 suite('Comment line tracking', () => {
     test('moves a comment when lines are inserted before it', () => {
@@ -37,6 +37,8 @@ suite('Comment line tracking', () => {
             const changed = commitFile('added\nfirst\nchanged\nlast\n');
             const later = commitFile('added\nfirst\ncommented\nlast\n');
 
+            assert.strictEqual(await isCommitAncestor(repositoryRoot, origin, later), true);
+            assert.strictEqual(await isCommitAncestor(repositoryRoot, later, origin), false);
             assert.deepStrictEqual(await traceCommentLine(repositoryRoot, 'file.ts', origin, shifted, 2), {
                 status: 'unchanged', lineNumber: 3
             });
