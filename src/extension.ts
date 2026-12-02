@@ -40,6 +40,23 @@ export function activate(context: vscode.ExtensionContext) {
         return commentForThread(thread);
     };
 
+    const threadForCommandTarget = (target: unknown): vscode.CommentThread | undefined => {
+        if (typeof target !== 'object' || target === null) {
+            return undefined;
+        }
+        if ('thread' in target) {
+            return (target as { thread: vscode.CommentThread }).thread;
+        }
+        return 'uri' in target && 'comments' in target ? target as vscode.CommentThread : undefined;
+    };
+
+    const treeEntryForCommandTarget = (target: unknown): Partial<CommentTreeEntry> | undefined => {
+        if (typeof target !== 'object' || target === null || !('diffHash' in target)) {
+            return undefined;
+        }
+        return target as Partial<CommentTreeEntry>;
+    };
+
     const refreshView = (expandedCommentId?: string) => {
         commentProvider.refresh(commentManager.getComments());
         for (const editor of vscode.window.visibleTextEditors) {
@@ -148,17 +165,33 @@ export function activate(context: vscode.ExtensionContext) {
         if (!comment) {
             return;
         }
-        comment.completed = !comment.completed;
+        const entry = treeEntryForCommandTarget(target);
+        if (comment.completed && entry?.caution && entry.diffHash && comment.resolvedAt !== entry.diffHash) {
+            comment.resolvedAt = entry.diffHash;
+        } else if (comment.completed) {
+            comment.completed = false;
+            delete comment.resolvedAt;
+        } else {
+            comment.completed = true;
+            comment.resolvedAt = entry?.diffHash ?? comment.hash;
+        }
         commentManager.updateComment(comment);
         refreshView();
     }));
 
-    context.subscriptions.push(vscode.commands.registerCommand('code-review-comments.resolveComment', (target: unknown) => {
+    context.subscriptions.push(vscode.commands.registerCommand('code-review-comments.resolveComment', async (target: unknown) => {
         const comment = commentForCommandTarget(target);
-        if (!comment || comment.completed) {
+        const thread = threadForCommandTarget(target);
+        const revision = thread ? resolveHashForThread(thread) : undefined;
+        if (!comment || comment.completed || !revision) {
+            return;
+        }
+        const resolvedAt = await commentManager.resolveCommit(comment, revision);
+        if (!resolvedAt) {
             return;
         }
         comment.completed = true;
+        comment.resolvedAt = resolvedAt;
         commentManager.updateComment(comment);
         refreshView();
     }));
