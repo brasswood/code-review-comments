@@ -94,4 +94,29 @@ suite('Comment sidebar history', () => {
         assert.strictEqual(caution?.lineNumber, 5);
     });
 
+    test('shows the resolution check instead of a caution when both happen in one commit', async () => {
+        const comment: Comment = {
+            id: 'comment-5', content: 'Resolved with the change', fileName: 'file.ts', repositoryRoot: '.', lineNumber: 4,
+            hash: 'origin', parentHash: 'origin-parent', createdAt: '2026-01-01', completed: true,
+            resolvedAt: 'change-commit'
+        };
+        const provider = new CommentProvider(
+            [comment],
+            async (_root, hash) => hash,
+            async (_comment, hash) => hash === 'HEAD' || hash === 'change-commit'
+                ? { status: 'changed', changedAt: 'change-commit', parentHash: 'change-parent', previousLineNumber: 6 }
+                : undefined,
+            async () => 'change-parent',
+            async () => false
+        );
+
+        const groups = await provider.getChildren() as CommitGroup[];
+        const changed = groups.find(group => group.hash === 'change-commit')?.comments[0];
+
+        assert.strictEqual(groups.find(group => group.hash === 'change-commit')?.comments.length, 1);
+        assert.strictEqual(changed?.caution, false);
+        assert.strictEqual(changed?.lineNumber, 6);
+        assert.strictEqual((provider.getTreeItem(changed!).iconPath as vscode.ThemeIcon).id, 'check');
+    });
+
 });
