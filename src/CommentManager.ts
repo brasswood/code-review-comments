@@ -85,6 +85,19 @@ export class CommentManager {
         }
     }
 
+    public async resolveCommit(comment: Comment, revision: string): Promise<string | undefined> {
+        const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (!workspaceRoot) {
+            return undefined;
+        }
+        try {
+            return await resolveCommitHash(path.resolve(workspaceRoot, comment.repositoryRoot), revision);
+        } catch (error) {
+            console.error(`Unable to resolve commit ${revision} for comment ${comment.id}:`, error);
+            return undefined;
+        }
+    }
+
     public async getWorktreeLineNumber(comment: Comment, headLineNumber: number): Promise<number | undefined> {
         const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         if (!workspaceRoot) {

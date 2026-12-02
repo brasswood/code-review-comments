@@ -8,6 +8,7 @@ export interface Comment {
     parentHash: string;
     createdAt: string;
     completed: boolean;
+    resolvedAt?: string;
 }
 
 export interface CommentTreeEntry extends Comment {
