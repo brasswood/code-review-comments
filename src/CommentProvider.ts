@@ -36,7 +36,10 @@ export class CommentProvider implements vscode.TreeDataProvider<CommentTreeItem>
         const treeItem = new vscode.TreeItem(element.content, vscode.TreeItemCollapsibleState.None);
         const shortParent = element.diffParentHash && element.diffParentHash.length >= 7 ? element.diffParentHash.substring(0, 7) : (element.diffParentHash || 'n/a');
         const shortHash = element.diffHash && element.diffHash.length >= 7 ? element.diffHash.substring(0, 7) : (element.diffHash || 'n/a');
-        treeItem.description = `${element.fileName}:${element.lineNumber} (${shortParent}<->${shortHash}) - ${new Date(element.createdAt).toLocaleString()}`;
+        const resolvedIn = element.resolvedAt && element.diffHash === element.hash
+            ? ` - Resolved in ${element.resolvedAt.substring(0, 7)}`
+            : '';
+        treeItem.description = `${element.fileName}:${element.lineNumber} (${shortParent}<->${shortHash}) - ${new Date(element.createdAt).toLocaleString()}${resolvedIn}`;
         treeItem.command = {
             command: 'code-review-comments.showDiff',
             title: 'Show Diff',
@@ -76,15 +79,36 @@ export class CommentProvider implements vscode.TreeDataProvider<CommentTreeItem>
                 caution: false
             });
         }
-        await Promise.all(this.comments.filter(comment => !comment.completed).map(async comment => {
+        await Promise.all(this.comments.map(async comment => {
             const history = await this.getLineHistory(comment, 'HEAD');
             if (history?.status === 'changed') {
-                addEntry(comment.repositoryRoot, history.changedAt, {
+                const resolvedAfterChange = comment.completed && !!comment.resolvedAt &&
+                    comment.resolvedAt !== history.changedAt &&
+                    await this.isCommitAncestor(comment, history.changedAt, comment.resolvedAt);
+                if (!comment.completed || resolvedAfterChange) {
+                    addEntry(comment.repositoryRoot, history.changedAt, {
+                        ...comment,
+                        lineNumber: history.previousLineNumber,
+                        diffHash: history.changedAt,
+                        diffParentHash: history.parentHash,
+                        caution: true
+                    });
+                }
+            }
+
+            if (comment.completed && comment.resolvedAt && comment.resolvedAt !== comment.hash) {
+                const [parentHash, resolutionHistory] = await Promise.all([
+                    this.getCommitParentHash(comment.repositoryRoot, comment.resolvedAt),
+                    this.getLineHistory(comment, comment.resolvedAt)
+                ]);
+                addEntry(comment.repositoryRoot, comment.resolvedAt, {
                     ...comment,
-                    lineNumber: history.previousLineNumber,
-                    diffHash: history.changedAt,
-                    diffParentHash: history.parentHash,
-                    caution: true
+                    lineNumber: resolutionHistory?.status === 'unchanged'
+                        ? resolutionHistory.lineNumber
+                        : resolutionHistory?.previousLineNumber ?? comment.lineNumber,
+                    diffHash: comment.resolvedAt,
+                    diffParentHash: parentHash ?? '',
+                    caution: false
                 });
             }
         }));
