@@ -5,7 +5,7 @@ import * as yaml from 'js-yaml';
 import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import { Comment } from './Comment';
-import { CommentLineTrace, getWorktreeLineNumber as traceWorktreeLineNumber, resolveCommitHash, traceCommentLine } from './commentHistory';
+import { CommentLineTrace, getWorktreeLineNumber as traceWorktreeLineNumber, isCommitAncestor as traceCommitAncestor, resolveCommitHash, traceCommentLine } from './commentHistory';
 
 const execPromise = promisify(exec);
 const execFilePromise = promisify(execFile);
@@ -98,6 +98,35 @@ export class CommentManager {
         }
     }
 
+    public async isCommitAncestor(comment: Comment, ancestor: string, descendant: string): Promise<boolean> {
+        const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (!workspaceRoot) {
+            return false;
+        }
+        try {
+            const repositoryRoot = path.resolve(workspaceRoot, comment.repositoryRoot);
+            return await traceCommitAncestor(repositoryRoot, ancestor, descendant);
+        } catch (error) {
+            console.error(`Unable to compare commits for comment ${comment.id}:`, error);
+            return false;
+        }
+    }
+
+    public async getCommitParentHash(repositoryRoot: string, hash: string): Promise<string | undefined> {
+        const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (!workspaceRoot) {
+            return undefined;
+        }
+        try {
+            const repositoryPath = path.resolve(workspaceRoot, repositoryRoot);
+            const { stdout } = await execFilePromise('git', ['show', '-s', '--format=%P', hash], { cwd: repositoryPath });
+            return stdout.trim().split(/\s+/)[0] || undefined;
+        } catch (error) {
+            console.error(`Unable to read parent for commit ${hash}:`, error);
+            return undefined;
+        }
+    }
+
     public async getWorktreeLineNumber(comment: Comment, headLineNumber: number): Promise<number | undefined> {
         const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         if (!workspaceRoot) {
@@ -150,6 +179,11 @@ export class CommentManager {
         const allCompleted = this.comments.every(comment => comment.completed);
         this.comments.forEach(comment => {
             comment.completed = !allCompleted;
+            if (comment.completed) {
+                comment.resolvedAt = comment.hash;
+            } else {
+                delete comment.resolvedAt;
+            }
         });
         this.saveComments();
     }
