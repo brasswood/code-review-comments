@@ -43,4 +43,32 @@ suite('Comment sidebar history', () => {
 
         assert.deepStrictEqual(groups.map(group => group.hash), ['origin']);
     });
+
+    test('lists the resolution commit and labels the origin entry', async () => {
+        const comment: Comment = {
+            id: 'comment-3', content: 'Resolved later', fileName: 'file.ts', repositoryRoot: '.', lineNumber: 4,
+            hash: 'origin', parentHash: 'origin-parent', createdAt: '2026-01-01', completed: true,
+            resolvedAt: 'resolution-commit'
+        };
+        const provider = new CommentProvider(
+            [comment],
+            async (_root, hash) => hash,
+            async (_comment, hash) => hash === 'resolution-commit'
+                ? { status: 'unchanged', lineNumber: 9 }
+                : undefined,
+            async () => 'resolution-parent',
+            async () => false
+        );
+
+        const groups = await provider.getChildren() as CommitGroup[];
+        const origin = groups.find(group => group.hash === 'origin')?.comments[0];
+        const resolution = groups.find(group => group.hash === 'resolution-commit')?.comments[0];
+
+        assert.ok(String(provider.getTreeItem(origin!).description).includes('Resolved in resolu'));
+        assert.strictEqual(resolution?.diffHash, 'resolution-commit');
+        assert.strictEqual(resolution?.diffParentHash, 'resolution-parent');
+        assert.strictEqual(resolution?.lineNumber, 9);
+        assert.strictEqual((provider.getTreeItem(resolution!).iconPath as vscode.ThemeIcon).id, 'check');
+    });
+
 });
