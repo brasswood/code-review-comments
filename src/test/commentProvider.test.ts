@@ -71,4 +71,27 @@ suite('Comment sidebar history', () => {
         assert.strictEqual((provider.getTreeItem(resolution!).iconPath as vscode.ThemeIcon).id, 'check');
     });
 
+    test('keeps a caution at a change before a later resolution', async () => {
+        const comment: Comment = {
+            id: 'comment-4', content: 'Changed before resolving', fileName: 'file.ts', repositoryRoot: '.', lineNumber: 4,
+            hash: 'origin', parentHash: 'origin-parent', createdAt: '2026-01-01', completed: true,
+            resolvedAt: 'resolution-commit'
+        };
+        const provider = new CommentProvider(
+            [comment],
+            async (_root, hash) => hash,
+            async (_comment, hash) => hash === 'HEAD'
+                ? { status: 'changed', changedAt: 'change-commit', parentHash: 'change-parent', previousLineNumber: 5 }
+                : undefined,
+            async () => 'resolution-parent',
+            async (_comment, ancestor, descendant) => ancestor === 'change-commit' && descendant === 'resolution-commit'
+        );
+
+        const groups = await provider.getChildren() as CommitGroup[];
+        const caution = groups.find(group => group.hash === 'change-commit')?.comments[0];
+
+        assert.strictEqual(caution?.caution, true);
+        assert.strictEqual(caution?.lineNumber, 5);
+    });
+
 });
