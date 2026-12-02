@@ -40,6 +40,8 @@ interface CommentDecoration {
     comment: Comment;
     lineNumber: number;
     caution: boolean;
+    resolved: boolean;
+    resolvedAt?: string;
     cautionHash?: string;
     cautionLabel?: string;
 }
@@ -95,18 +97,33 @@ function commentFileName(comment: Comment): string | undefined {
 async function commentAtWorktreeLine(
     comment: Comment,
     commentManager: CommentManager,
-    headLineNumber: number
+    headLineNumber: number,
+    resolvedAt?: string
 ): Promise<CommentDecoration | undefined> {
     const lineNumber = await commentManager.getWorktreeLineNumber(comment, headLineNumber);
-    return lineNumber === undefined ? undefined : { comment, lineNumber, caution: false };
+    return lineNumber === undefined
+        ? undefined
+        : { comment, lineNumber, caution: false, resolved: resolvedAt !== undefined, resolvedAt };
+}
+
+async function isBeforeOrAtResolution(comment: Comment, targetHash: string, commentManager: CommentManager): Promise<boolean> {
+    return !!comment.resolvedAt && comment.completed &&
+        await commentManager.isCommitAncestor(comment, targetHash, comment.resolvedAt);
 }
 
 async function commentsAtHead(comments: Comment[], commentManager: CommentManager): Promise<CommentDecoration[]> {
     const results = await Promise.all(comments.map(async (comment): Promise<CommentDecoration | undefined> => {
         const history = await commentManager.getLineHistory(comment, 'HEAD');
-        return history?.status === 'unchanged'
-            ? commentAtWorktreeLine(comment, commentManager, history.lineNumber)
-            : undefined;
+        if (history?.status !== 'unchanged') {
+            return undefined;
+        }
+        if (comment.completed && !await isBeforeOrAtResolution(comment, 'HEAD', commentManager)) {
+            return undefined;
+        }
+        if (!comment.completed && comment.resolvedAt) {
+            return undefined;
+        }
+        return commentAtWorktreeLine(comment, commentManager, history.lineNumber, comment.completed ? comment.resolvedAt : undefined);
     }));
     return results.filter((result): result is CommentDecoration => result !== undefined);
 }
@@ -120,10 +137,7 @@ async function commentsForDocument(
     if (!fileName) {
         return [];
     }
-    const comments = commentManager.getComments().filter(comment =>
-        !comment.completed &&
-        commentFileName(comment) === path.resolve(fileName)
-    );
+    const comments = commentManager.getComments().filter(comment => commentFileName(comment) === path.resolve(fileName));
 
     if (!diff) {
         return document.uri.scheme === 'file' ? commentsAtHead(comments, commentManager) : [];
@@ -137,16 +151,21 @@ async function commentsForDocument(
     const results = await Promise.all(comments.map(async (comment): Promise<CommentDecoration | undefined> => {
         try {
             const history = await commentManager.getLineHistory(comment, rightHash);
+            const visibleAtRight = !comment.completed || await isBeforeOrAtResolution(comment, rightHash, commentManager);
+            if (!visibleAtRight || (!comment.completed && comment.resolvedAt)) {
+                return undefined;
+            }
+            const resolvedAt = comment.completed ? comment.resolvedAt : undefined;
             if (history?.status === 'unchanged') {
                 if (diff.side === 'modified') {
                     if (!worktreeDiff) {
-                        return { comment, lineNumber: history.lineNumber, caution: false };
+                        return { comment, lineNumber: history.lineNumber, caution: false, resolved: resolvedAt !== undefined, resolvedAt };
                     }
-                    return commentAtWorktreeLine(comment, commentManager, history.lineNumber);
+                    return commentAtWorktreeLine(comment, commentManager, history.lineNumber, resolvedAt);
                 }
 
                 if (worktreeDiff) {
-                    const worktreeComment = await commentAtWorktreeLine(comment, commentManager, history.lineNumber);
+                    const worktreeComment = await commentAtWorktreeLine(comment, commentManager, history.lineNumber, resolvedAt);
                     const leftHash = revisionFromUri(diff.original);
                     const leftHistory = leftHash ? await commentManager.getLineHistory(comment, leftHash) : undefined;
                     if (!worktreeComment && leftHistory?.status === 'unchanged') {
