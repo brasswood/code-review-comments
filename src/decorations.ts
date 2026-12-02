@@ -173,6 +173,7 @@ async function commentsForDocument(
                             comment,
                             lineNumber: leftHistory.lineNumber,
                             caution: true,
+                            resolved: false,
                             cautionLabel: 'the worktree'
                         };
                     }
@@ -182,7 +183,16 @@ async function commentsForDocument(
                 const leftHash = revisionFromUri(diff.original);
                 const leftHistory = leftHash ? await commentManager.getLineHistory(comment, leftHash) : undefined;
                 if (leftHistory?.status === 'unchanged') {
-                    return { comment, lineNumber: leftHistory.lineNumber, caution: true, cautionHash: history.changedAt };
+                    const resolutionIsChange = resolvedAt !== undefined &&
+                        await commentManager.resolveCommit(comment, resolvedAt) === history.changedAt;
+                    const resolvedAfterChange = resolvedAt !== undefined && !resolutionIsChange &&
+                        await commentManager.isCommitAncestor(comment, history.changedAt, resolvedAt);
+                    if (resolutionIsChange) {
+                        return { comment, lineNumber: leftHistory.lineNumber, caution: false, resolved: true, resolvedAt };
+                    }
+                    if (!comment.completed || resolvedAfterChange) {
+                        return { comment, lineNumber: leftHistory.lineNumber, caution: true, resolved: false, cautionHash: history.changedAt };
+                    }
                 }
             }
         } catch (error) {
