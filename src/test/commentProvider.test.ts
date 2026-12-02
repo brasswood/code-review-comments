@@ -9,9 +9,13 @@ suite('Comment sidebar history', () => {
             id: 'comment-1', content: 'Review this line', fileName: 'file.ts', repositoryRoot: '.',
             lineNumber: 4, hash: 'origin', parentHash: 'origin-parent', createdAt: '2026-01-01', completed: false
         };
-        const provider = new CommentProvider([comment], async (_root, hash) => hash, async () => ({
-            status: 'changed', changedAt: 'changed', parentHash: 'changed-parent', previousLineNumber: 6
-        }));
+        const provider = new CommentProvider(
+            [comment],
+            async (_root, hash) => hash,
+            async () => ({ status: 'changed', changedAt: 'changed', parentHash: 'changed-parent', previousLineNumber: 6 }),
+            async () => undefined,
+            async () => false
+        );
 
         const groups = await provider.getChildren() as CommitGroup[];
         const original = groups.find(group => group.hash === 'origin')?.comments[0];
@@ -32,7 +36,9 @@ suite('Comment sidebar history', () => {
             id: 'comment-2', content: 'Done', fileName: 'file.ts', repositoryRoot: '.', lineNumber: 1,
             hash: 'origin', parentHash: 'origin-parent', createdAt: '2026-01-01', completed: true
         };
-        const provider = new CommentProvider([comment], async () => undefined, async () => undefined);
+        const provider = new CommentProvider(
+            [comment], async () => undefined, async () => undefined, async () => undefined, async () => false
+        );
         const groups = await provider.getChildren() as CommitGroup[];
 
         assert.deepStrictEqual(groups.map(group => group.hash), ['origin']);

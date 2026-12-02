@@ -12,7 +12,9 @@ export class CommentProvider implements vscode.TreeDataProvider<CommentTreeItem>
     constructor(
         private comments: Comment[],
         private readonly getCommitSubject: (repositoryRoot: string, hash: string) => Promise<string | undefined>,
-        private readonly getLineHistory: (comment: Comment, targetHash: string) => Promise<CommentLineTrace | undefined>
+        private readonly getLineHistory: (comment: Comment, targetHash: string) => Promise<CommentLineTrace | undefined>,
+        private readonly getCommitParentHash: (repositoryRoot: string, hash: string) => Promise<string | undefined>,
+        private readonly isCommitAncestor: (comment: Comment, ancestor: string, descendant: string) => Promise<boolean>
     ) { }
 
     refresh(comments: Comment[]): void {

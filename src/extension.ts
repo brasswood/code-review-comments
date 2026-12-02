@@ -15,12 +15,14 @@ export function activate(context: vscode.ExtensionContext) {
     const commentProvider = new CommentProvider(
         commentManager.getComments(),
         commentManager.getCommitSubject.bind(commentManager),
-        commentManager.getLineHistory.bind(commentManager)
+        commentManager.getLineHistory.bind(commentManager),
+        commentManager.getCommitParentHash.bind(commentManager),
+        commentManager.isCommitAncestor.bind(commentManager)
     );
 
     vscode.window.registerTreeDataProvider('code-review-comments-view', commentProvider);
 
-    const { updateDecorations, pruneHiddenDocuments, commentForThread } = setupDecorations(context, commentManager);
+    const { updateDecorations, pruneHiddenDocuments, commentForThread, resolveHashForThread } = setupDecorations(context, commentManager);
 
     const commentForCommandTarget = (target: unknown): Comment | undefined => {
         if (typeof target !== 'object' || target === null) {
