@@ -132,7 +132,7 @@
       "comments/commentThread/title": [
         {
           "command": "code-review-comments.editComment",
-          "when": "commentThread == code-review-comments",
+          "when": "commentThread == code-review-comments || commentThread == code-review-comments-resolved || commentThread == code-review-comments-file || commentThread == code-review-comments-file-resolved",
           "group": "navigation",
           "icon": "$(edit)"
         },
@@ -144,7 +144,7 @@
         },
         {
           "command": "code-review-comments.deleteComment",
-          "when": "commentThread == code-review-comments",
+          "when": "commentThread == code-review-comments || commentThread == code-review-comments-resolved || commentThread == code-review-comments-file || commentThread == code-review-comments-file-resolved",
           "group": "navigation",
           "icon": "$(trash)"
         }

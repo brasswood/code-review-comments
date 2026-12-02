@@ -222,6 +222,12 @@ export function setupDecorations(
         overviewRulerColor: new vscode.ThemeColor('editorInfo.foreground'),
         overviewRulerLane: vscode.OverviewRulerLane.Right
     });
+    const resolvedMarker = vscode.window.createTextEditorDecorationType({
+        gutterIconPath: context.asAbsolutePath('resources/resolved-marker.svg'),
+        gutterIconSize: 'cover',
+        overviewRulerColor: new vscode.ThemeColor('testing.iconPassed'),
+        overviewRulerLane: vscode.OverviewRulerLane.Right
+    });
     const warningMarker = vscode.window.createTextEditorDecorationType({
         gutterIconPath: context.asAbsolutePath('resources/warning-marker.svg'),
         gutterIconSize: 'cover',
@@ -235,6 +241,7 @@ export function setupDecorations(
 
     context.subscriptions.push(controller);
     context.subscriptions.push(commentMarker);
+    context.subscriptions.push(resolvedMarker);
     context.subscriptions.push(warningMarker);
 
     const pruneHiddenDocuments = () => {
@@ -265,11 +272,12 @@ export function setupDecorations(
             !vscode.window.visibleTextEditors.some(visible => visible.document.uri.toString() === documentKey)) {
             return;
         }
-        const commentState = JSON.stringify(comments.map(({ comment, lineNumber, caution, cautionHash, cautionLabel }) => ({
+        const commentState = JSON.stringify(comments.map(({ comment, lineNumber, caution, resolvedAt, cautionHash, cautionLabel }) => ({
             id: comment.id,
             content: comment.content,
             lineNumber,
             caution,
+            resolvedAt,
             cautionHash,
             cautionLabel
         })));
@@ -288,14 +296,16 @@ export function setupDecorations(
         });
 
         const markers: vscode.DecorationOptions[] = [];
+        const resolvedMarkers: vscode.DecorationOptions[] = [];
         const warnings: vscode.DecorationOptions[] = [];
-        const threads = comments.map(({ comment, lineNumber, caution, cautionHash, cautionLabel }) => {
+        const threads = comments.map(({ comment, lineNumber, caution, resolved, resolvedAt, cautionHash, cautionLabel }) => {
             const line = Math.min(Math.max(lineNumber - 1, 0), editor.document.lineCount - 1);
             const range = new vscode.Range(line, 0, line, 0);
-            const body = caution
-                ? new vscode.MarkdownString(`⚠️ This line changes in ${cautionLabel ?? (cautionHash ?? comment.hash).substring(0, 7)}\n\n${comment.content}`)
-                : new vscode.MarkdownString(comment.content);
-            (caution ? warnings : markers).push({ range, hoverMessage: body });
+            const body = new vscode.MarkdownString(caution
+                ? `⚠️ This line changes in ${cautionLabel ?? (cautionHash ?? comment.hash).substring(0, 7)}\n\n${comment.content}`
+                : `${resolvedAt ? `✅ Resolved in ${resolvedAt.substring(0, 7)}\n\n` : ''}${comment.content}`);
+            const markerList = caution ? warnings : resolved ? resolvedMarkers : markers;
+            markerList.push({ range, hoverMessage: body });
             const thread = controller.createCommentThread(editor.document.uri, range, [
                 {
                     author: commentAuthor,
@@ -307,11 +317,15 @@ export function setupDecorations(
                 ? vscode.CommentThreadCollapsibleState.Expanded
                 : vscode.CommentThreadCollapsibleState.Collapsed;
             thread.canReply = false;
-            thread.contextValue = 'code-review-comments';
+            const contextPrefix = diffContextForDocument(editor.document)
+                ? 'code-review-comments'
+                : 'code-review-comments-file';
+            thread.contextValue = resolved || comment.completed ? `${contextPrefix}-resolved` : contextPrefix;
             commentByThread.set(thread, comment);
             return thread;
         });
         editor.setDecorations(commentMarker, markers);
+        editor.setDecorations(resolvedMarker, resolvedMarkers);
         editor.setDecorations(warningMarker, warnings);
 
         if (threads.length === 0) {
@@ -325,6 +339,14 @@ export function setupDecorations(
         updateDecorations,
         pruneHiddenDocuments,
         commentForThread: (thread: vscode.CommentThread): Comment | undefined =>
-            commentByThread.get(thread)
+            commentByThread.get(thread),
+        resolveHashForThread: (thread: vscode.CommentThread): string | undefined => {
+            const document = vscode.workspace.textDocuments.find(candidate => candidate.uri.toString() === thread.uri.toString());
+            const diff = document ? diffContextForDocument(document) : undefined;
+            if (!diff) {
+                return undefined;
+            }
+            return revisionFromUri(diff.modified) ?? (diff.modified.scheme === 'file' ? 'HEAD' : undefined);
+        }
     };
 }
